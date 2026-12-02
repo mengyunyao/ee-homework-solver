@@ -25,12 +25,12 @@
 
 ## 核心特性
 
-- **教材与课件按需提取**：通过 `extract_ref.py` 从大部头教材 PDF 提取目录（`toc`）、检索关键词（`search`）、读取指定页（`pages`）或高清渲染扫描页（`render`），并支持按阅读顺序提取 `.docx` / `.pptx`（Windows 下另支持 `.doc` / `.ppt`）中的正文与表格。
+- **教材与课件按需提取**：通过 `extract_ref.py` 从大部头教材 PDF 提取目录（`toc`）、检索关键词（`search`）、读取指定页（`pages`）或渲染扫描页（`render`，默认输出轻量 JPEG 并支持 `--grid 2x2` 拼图快扫以节省上下文图片开销），并支持按阅读顺序提取 `.docx` / `.pptx`（Windows 下另支持 `.doc` / `.ppt`）中的正文与表格。
 - **强制 Python / SymPy 验算**：要求先做符号推导，再用 `sympy`、`numpy`、`scipy` 做数值代入、边界条件与量纲闭合检查；遇到教材不同版次常数差异（如 $q = 1.602 \times 10^{-19}\text{ C}$ 与近似值 $1.6 \times 10^{-19}\text{ C}$）时并行输出双精度结果。
 - **开箱即用的 Typst 0.15 学术模板**：
   - 修复 Windows/跨平台宋体缺少真粗体导致中文加粗不明显的问题，显式为标题和加粗映射无衬线粗体栈。
   - 内置 `#ee-doc`、`#constants-box`、`#problem`、`#solution`、`#answer-box`、`#note-box`、`#code-block` 及标准学术三线表 `#three-line-table`。
-- **隔离打包编译与自动 QA**：`build_homework_pdf.py` 仅将 `.typ`、模板和实际引用的局部资源复制到临时根目录编译（避免跨盘符报错，也不会误复制同目录下几百 MB 的教材 PDF），编译后自动检测页边距溢出、缺字（`\ufffd`）与末页稀疏问题，并导出每页 PNG 供视觉自检。
+- **隔离打包编译与轻量 QA**：`build_homework_pdf.py` 仅将 `.typ`、模板和实际引用的局部资源复制到临时根目录编译（避免跨盘符报错，也不会误复制同目录下几百 MB 的教材 PDF），编译后自动检测页边距溢出、缺字（`\ufffd`）与末页稀疏问题；默认导出 2×2 JPEG 拼图预览（`sheet_01.jpg`），并支持 `--preview-mode pages --pages N` 仅对修改页做增量复检，防止长作业塞满上下文引发网络断连。
 - **工程附图支持**：配套 Matplotlib 中文安全绘图配方（支持导出矢量 SVG 与 300 DPI PNG 直接嵌入 Typst）。
 
 ---
@@ -108,10 +108,14 @@ pip install -r requirements.txt
 
 ### 独立命令行使用（也可手动运行）
 
-**编译示例 `.typ` 文件并输出逐页 QA 预览图：**
+**编译示例 `.typ` 文件并输出 2×2 JPEG 拼图 QA 预览（或按页增量放大复检）：**
 
 ```bash
+# 默认 2×2 JPEG 拼图预览（sheet_01.jpg）
 python -B scripts/build_homework_pdf.py examples/sample_homework.typ out/sample_homework.pdf --preview-dir out/pages
+
+# 仅针对第 2 页单独放大复检
+python -B scripts/build_homework_pdf.py examples/sample_homework.typ out/sample_homework.pdf --preview-dir out/zoom --preview-mode pages --pages 2
 ```
 
 **检索与提取教材/课件内容：**
@@ -126,8 +130,11 @@ python -B scripts/extract_ref.py search textbook.pdf "本征载流子"
 # 提取指定页文本（如 1,3-5,107）
 python -B scripts/extract_ref.py pages textbook.pdf 107,112-114
 
-# 将扫描版教材的指定页渲染为高清 PNG
-python -B scripts/extract_ref.py render scanned_book.pdf 107-108 --out-dir out/ref_pages
+# 用 2×2 拼图快速浏览扫描版教材的目录/章节页
+python -B scripts/extract_ref.py render scanned_book.pdf 3-10 --grid 2x2 --dpi 110 --out-dir out/ref_grid
+
+# 单独渲染目标习题页（默认轻量 JPEG）
+python -B scripts/extract_ref.py render scanned_book.pdf 107-108 --dpi 140 --out-dir out/ref_pages
 
 # 提取 Word / PPT 中的文本与表格
 python -B scripts/extract_ref.py office slides.pptx

@@ -25,12 +25,12 @@ Generated directly from [examples/sample_homework.typ](./examples/sample_homewor
 
 ## Key Features
 
-- **Grounded Reference Extraction (`scripts/extract_ref.py`)**: Extract PDF bookmarks (`toc`), search keywords (`search`), pull specific pages (`pages`), render scanned textbook pages to PNG (`render`), and extract structured text/tables from `.docx` / `.pptx` (plus `.doc` / `.ppt` via Office COM on Windows).
+- **Grounded Reference Extraction (`scripts/extract_ref.py`)**: Extract PDF bookmarks (`toc`), search keywords (`search`), pull specific pages (`pages`), render scanned textbook pages as lightweight JPEGs or `--grid 2x2` contact sheets (`render`), and extract structured text/tables from `.docx` / `.pptx` (plus `.doc` / `.ppt` via Office COM on Windows).
 - **Mandatory Python / SymPy Verification**: Derives expressions symbolically first, then verifies numerical substitutions, edge cases, and unit/dimensional closure using `sympy`, `numpy`, and `scipy`. Prints dual-precision values when textbook editions use slightly different physical constants.
 - **Cross-Platform Typst 0.15 Academic Template (`resources/ee_homework_tpl.typ`)**:
   - Cross-platform CJK font stacks (Windows / macOS / Linux) with explicit sans-serif bold mapping so Chinese bold text stays crisp.
   - Built-in helpers: `#ee-doc`, `#constants-box`, `#problem`, `#solution`, `#answer-box`, `#note-box`, `#code-block`, and `#three-line-table`.
-- **Isolated Staging Build & Automated PDF QA (`scripts/build_homework_pdf.py`)**: Stages only the `.typ` file, template, and referenced local assets in a temporary root (preventing cross-drive path issues and avoiding copying giant textbook PDFs), then checks for margin overflow, missing glyphs (`\ufffd`), sparse last pages, and renders page PNGs for visual inspection.
+- **Isolated Staging Build & Lightweight PDF QA (`scripts/build_homework_pdf.py`)**: Stages only the `.typ` file, template, and referenced local assets in a temporary root (preventing cross-drive path issues and avoiding copying giant textbook PDFs), checks the full PDF for margin overflow, missing glyphs (`\ufffd`), and sparse last pages, defaults to 2×2 JPEG contact-sheet previews (`sheet_01.jpg`), and supports `--preview-mode pages --pages N` for incremental single-page re-QA.
 
 ---
 
@@ -69,10 +69,11 @@ Clone or copy this folder into your AI Agent's skills directory while keeping th
 
 ## Quick CLI Usage
 
-Compile the bundled example and render per-page PNG previews:
+Compile the bundled example into a 2×2 JPEG contact sheet (or zoom into a single page for incremental re-QA):
 
 ```bash
 python -B scripts/build_homework_pdf.py examples/sample_homework.typ out/sample_homework.pdf --preview-dir out/pages
+python -B scripts/build_homework_pdf.py examples/sample_homework.typ out/sample_homework.pdf --preview-dir out/zoom --preview-mode pages --pages 2
 ```
 
 Extract textbook or slide references:
@@ -81,7 +82,8 @@ Extract textbook or slide references:
 python -B scripts/extract_ref.py toc textbook.pdf
 python -B scripts/extract_ref.py search textbook.pdf "intrinsic carrier"
 python -B scripts/extract_ref.py pages textbook.pdf 107,112-114
-python -B scripts/extract_ref.py render scanned_book.pdf 107-108 --out-dir out/ref_pages
+python -B scripts/extract_ref.py render scanned_book.pdf 3-10 --grid 2x2 --dpi 110 --out-dir out/ref_grid
+python -B scripts/extract_ref.py render scanned_book.pdf 107-108 --dpi 140 --out-dir out/ref_pages
 python -B scripts/extract_ref.py office slides.pptx
 ```
 

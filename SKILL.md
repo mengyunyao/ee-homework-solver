@@ -19,6 +19,14 @@ End-to-end workflow for reading problem statements from photos or course files, 
 
 Run scripts with `python -B` (`python3 -B` on macOS/Linux) so Python avoids generating `__pycache__` inside `scripts/`.
 
+## Context & Image Budget Guardrails
+
+Accumulating dozens of full-page PNGs bloats API payloads and triggers upstream `EOF` disconnects on long sessions. Follow these limits strictly:
+- **Prefer text before images**: always run `toc` / `search` / `pages` / `office` first (0 images).
+- **Browse scanned books via contact sheets**: use `--grid 2x2` JPEGs when locating chapters/problems, and keep total textbook image reads under **8–10 images** per session.
+- **Inspect PDFs via compact 2×2 JPEG sheets + incremental re-QA**: use `build_homework_pdf.py` default `grid` JPEG mode (`sheet_XX.jpg`), and after editing page `N`, re-verify **only** page `N`.
+- **Large multi-chapter sets**: split into per-chapter `.typ`/`.pdf` files or recommend compacting context (`/compact`) before typesetting if context is already heavy.
+
 ## 5-Step Workflow
 
 ### Step 1: Read & Ground Inputs
@@ -31,10 +39,15 @@ Run scripts with `python -B` (`python3 -B` on macOS/Linux) so Python avoids gene
    python -B "<skill>/scripts/extract_ref.py" pages "<book.pdf>" 107,112-114
    python -B "<skill>/scripts/extract_ref.py" office "<slides_or_problems.pptx|.ppt|.docx|.doc>"
    ```
-   For scanned PDFs or figure-heavy pages, render targeted pages to a temporary scratch folder and inspect the rendered PNGs:
-   ```bash
-   python -B "<skill>/scripts/extract_ref.py" render "<book.pdf>" 107-108 --out-dir "<scratch>/ref_pages"
-   ```
+   For scanned PDFs without a text layer:
+   - First browse TOC/chapter ranges in 2×2 JPEG sheets (`--dpi 110`):
+     ```bash
+     python -B "<skill>/scripts/extract_ref.py" render "<book.pdf>" 3-10 --grid 2x2 --dpi 110 --out-dir "<scratch>/ref_grid"
+     ```
+   - Then render **only** the exact 1–3 target problem/table pages individually at `--dpi 140` (default JPEG) to read fine subscripts:
+     ```bash
+     python -B "<skill>/scripts/extract_ref.py" render "<book.pdf>" 107-108 --dpi 140 --out-dir "<scratch>/ref_pages"
+     ```
 3. **Edition & scope check**: confirm whether the course uses a specific edition or PPT scope (e.g., 刘恩科 第 8 版 vs 第 7 版 `n_i` values, or teacher-supplied PPT formulas).
 
 ### Step 2: Solve & Mandatory Python/SymPy Verification
@@ -64,18 +77,20 @@ Prefer Typst via [build_homework_pdf.py](./scripts/build_homework_pdf.py) (avoid
    - `#constants-box[...]`, `#problem("第 1 题", title: ...)[...]`, `#solution()[...]`, `#answer-box[...]`, `#note-box[...]`, `#three-line-table(...)`, `#code-block(...)`
 3. Use Typst upright strings for units (e.g., `Omega dot.c "cm"`, `"cm"^(-3)`) and `*bold*` for emphasis (already mapped to sans-serif bold CJK fonts in the template).
 
-### Step 5: Compile & Mandatory Visual QA
+### Step 5: Compile & Lightweight Visual QA
 
-Run [build_homework_pdf.py](./scripts/build_homework_pdf.py). It stages the `.typ` file, `ee_homework_tpl.typ`, and only referenced relative assets into an isolated temp directory (so cross-drive imports work without copying large textbook PDFs), compiles to PDF, checks for overflow/missing glyphs/sparse last pages, and renders previews:
+Run [build_homework_pdf.py](./scripts/build_homework_pdf.py). It stages the `.typ` file, `ee_homework_tpl.typ`, and only referenced relative assets into an isolated temp directory (so cross-drive imports work without copying large textbook PDFs), compiles to PDF, runs full-PDF PyMuPDF checks (`OVERFLOW_WARNING`, `MISSING_GLYPH_WARNING`, `SPARSE_LAST_PAGE_WARNING`), and defaults to compact 2×2 JPEG contact sheets (`sheet_XX.jpg`):
 
 ```bash
 python -B "<skill>/scripts/build_homework_pdf.py" "<dir>/homework.typ" "<dir>/homework.pdf" --preview-dir "<scratch>/homework_preview"
 ```
 
-**Do NOT skip visual QA:**
+**Lightweight Visual QA & Incremental Re-QA:**
 1. Confirm `build_homework_pdf.py` exits `0` with `QA Status: OK (0 warnings)`.
-2. Inspect **every** generated `page_XX.png` in `<scratch>/homework_preview` to verify:
-   - True bold Chinese headings/labels, zero tofu boxes or missing math symbols
-   - Balanced page breaks (no orphaned headers or cramped/overflowing tables)
-   - Clear margins, legible equations, and intact figures
-3. Fix any layout or formula issues in the `.typ` source and re-run until clean. Keep preview PNGs and scratch files in a temporary scratch directory—never leave temporary files in the user's homework folder or inside this skill directory.
+2. Inspect the generated `sheet_XX.jpg` contact sheets (4 pages per image; a 12-page PDF takes only 3 compact JPEGs) to verify bold Chinese headings, margins, page breaks, equations, and figures.
+3. Only zoom into a specific page if a QA warning or contact sheet reveals an issue:
+   ```bash
+   python -B "<skill>/scripts/build_homework_pdf.py" "<dir>/homework.typ" "<dir>/homework.pdf" --preview-dir "<scratch>/homework_zoom" --preview-mode pages --pages 4
+   ```
+4. **Incremental re-QA rule**: after editing page `N`, re-compile with `--preview-mode pages --pages N` and **ONLY** inspect page `N`—**NEVER** re-read every page of the entire PDF again.
+5. Keep preview images and scratch files in a temporary scratch directory—never leave temporary files in the user's homework folder or inside this skill directory.

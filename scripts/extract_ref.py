@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 from pathlib import Path
@@ -51,6 +52,77 @@ def parse_page_spec(spec: str, max_pages: int) -> list[int]:
     if not pages:
         raise ValueError("No valid pages specified.")
     return pages
+
+
+def _parse_grid_spec(grid_spec: str) -> tuple[int, int]:
+    """Parse grid specification like '2x2' or '3x2' into (cols, rows)."""
+    match = re.fullmatch(r"\s*([1-9]\d*)\s*[xX×]\s*([1-9]\d*)\s*", grid_spec)
+    if not match:
+        raise ValueError(f"Invalid --grid format '{grid_spec}'. Expected WxH such as '2x2' or '3x2'.")
+    return int(match.group(1)), int(match.group(2))
+
+
+def _load_label_font(size: int = 15):
+    from PIL import ImageFont
+
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _save_pixmap_page(pix: pymupdf.Pixmap, out_path: Path, fmt: str) -> None:
+    if fmt == "jpg":
+        pix.save(str(out_path), jpg_quality=82)
+    else:
+        pix.save(str(out_path))
+
+
+def _build_ref_contact_sheet(
+    items: list[tuple[int, "Image.Image"]],
+    cols: int,
+    out_path: Path,
+    fmt: str,
+) -> None:
+    from PIL import Image, ImageDraw
+
+    n = len(items)
+    actual_cols = min(cols, n)
+    actual_rows = math.ceil(n / actual_cols)
+
+    gutter = 16
+    header_h = 24
+    tile_w = max(im.width for _, im in items)
+    tile_h = max(im.height for _, im in items)
+
+    canvas_w = gutter + actual_cols * (tile_w + gutter)
+    canvas_h = gutter + actual_rows * (header_h + tile_h + gutter)
+
+    canvas = Image.new("RGB", (canvas_w, canvas_h), "#E2E8F0")
+    draw = ImageDraw.Draw(canvas)
+    font = _load_label_font(15)
+
+    for idx, (page_num, im) in enumerate(items):
+        r, c = divmod(idx, actual_cols)
+        x0 = gutter + c * (tile_w + gutter)
+        y0 = gutter + r * (header_h + tile_h + gutter)
+
+        draw.text((x0 + 2, y0 + 4), f"Page {page_num}", fill="#1E3A5F", font=font)
+
+        tile_y = y0 + header_h
+        if im.mode != "RGB":
+            im = im.convert("RGB")
+        canvas.paste(im, (x0, tile_y))
+        draw.rectangle(
+            [x0, tile_y, x0 + im.width - 1, tile_y + im.height - 1],
+            outline="#94A3B8",
+            width=1,
+        )
+
+    if fmt == "jpg":
+        canvas.save(str(out_path), format="JPEG", quality=82, optimize=True)
+    else:
+        canvas.save(str(out_path), format="PNG", optimize=True)
 
 
 def _emit_output(text: str, out_path: Path | None) -> None:
@@ -126,18 +198,55 @@ def cmd_pages(pdf_path: Path, page_spec: str, out_path: Path | None) -> int:
     return 0
 
 
-def cmd_render(pdf_path: Path, page_spec: str, out_dir: Path, dpi: int) -> int:
+def cmd_render(pdf_path: Path, page_spec: str, out_dir: Path, dpi: int, fmt: str, grid: str | None) -> int:
     doc = pymupdf.open(str(pdf_path))
+    ext = "jpg" if fmt == "jpg" else "png"
+    generated: list[Path] = []
+    note: str | None = None
+
     try:
         pages = parse_page_spec(page_spec, len(doc))
         out_dir.mkdir(parents=True, exist_ok=True)
-        for p in pages:
-            pix = doc[p - 1].get_pixmap(dpi=dpi)
-            out_png = (out_dir / f"p{p:04d}.png").resolve()
-            pix.save(str(out_png))
-            print(str(out_png))
+
+        use_grid = False
+        cols = rows = 1
+        if grid is not None:
+            cols, rows = _parse_grid_spec(grid)
+            try:
+                from PIL import Image
+                use_grid = True
+            except ImportError:
+                note = "Pillow not installed; falling back to individual page renders."
+
+        if use_grid:
+            from PIL import Image
+
+            chunk_size = cols * rows
+            for start in range(0, len(pages), chunk_size):
+                chunk_pages = pages[start : start + chunk_size]
+                items: list[tuple[int, Image.Image]] = []
+                for p in chunk_pages:
+                    pix = doc[p - 1].get_pixmap(dpi=dpi, alpha=False)
+                    im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                    items.append((p, im))
+                out_path = (out_dir / f"grid_p{chunk_pages[0]:04d}_{chunk_pages[-1]:04d}.{ext}").resolve()
+                _build_ref_contact_sheet(items, cols, out_path, fmt)
+                generated.append(out_path)
+                print(str(out_path))
+        else:
+            for p in pages:
+                pix = doc[p - 1].get_pixmap(dpi=dpi, alpha=False)
+                out_path = (out_dir / f"p{p:04d}.{ext}").resolve()
+                _save_pixmap_page(pix, out_path, fmt)
+                generated.append(out_path)
+                print(str(out_path))
     finally:
         doc.close()
+
+    total_kb = sum(p.stat().st_size for p in generated) / 1024.0
+    if note:
+        print(f"Note: {note}")
+    print(f"Rendered {len(pages)} page(s) into {len(generated)} {ext.upper()} file(s) ({total_kb:.1f} KB total, dpi={dpi}).")
     return 0
 
 
@@ -325,11 +434,13 @@ def main() -> int:
     p_pages.add_argument("page_spec", type=str, help="e.g. 1,3-5,107")
     p_pages.add_argument("--out", type=Path, default=None)
 
-    p_render = sub.add_parser("render", help="Render PDF pages to PNG images")
+    p_render = sub.add_parser("render", help="Render PDF pages to JPEG/PNG images or grid contact sheets")
     p_render.add_argument("pdf", type=Path)
     p_render.add_argument("page_spec", type=str, help="e.g. 1,3-5,107")
     p_render.add_argument("--out-dir", type=Path, required=True)
-    p_render.add_argument("--dpi", type=int, default=180)
+    p_render.add_argument("--dpi", type=int, default=130, help="Rendering DPI (default: 130)")
+    p_render.add_argument("--format", choices=("jpg", "png"), default="jpg", help="Image format (default: jpg)")
+    p_render.add_argument("--grid", type=str, default=None, help="Optional grid layout like '2x2' or '3x2'")
 
     p_office = sub.add_parser("office", help="Extract text and tables from .docx/.pptx/.doc/.ppt")
     p_office.add_argument("file", type=Path)
@@ -350,7 +461,7 @@ def main() -> int:
         if args.command == "pages":
             return cmd_pages(args.pdf, args.page_spec, args.out)
         if args.command == "render":
-            return cmd_render(args.pdf, args.page_spec, args.out_dir, args.dpi)
+            return cmd_render(args.pdf, args.page_spec, args.out_dir, args.dpi, args.format, args.grid)
         if args.command == "office":
             return cmd_office(args.file, args.out)
     except Exception as exc:
